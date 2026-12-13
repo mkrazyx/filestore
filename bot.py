@@ -20,7 +20,7 @@ users, settings = db["users"], db["config"]
 run = asyncio.to_thread
 
 app = Client("Bot", api_id=APP_ID, api_hash=API_HASH, bot_token=BOT_TOKEN, workers=WORKERS)
-state = {"started": datetime.now(), "username": "", "invite": ""}
+state = {"username": "", "invite": ""}
 STATES = {}
 DELIVERING = set()
 BROADCAST = {"running": False, "cancel": False}
@@ -85,6 +85,10 @@ async def parse_link(payload):
         a, b = ids
         ids = range(a, b + 1) if a <= b else range(a, b - 1, -1)
     return -n, list(ids)
+
+def clean(text):
+    text = re.sub(r"[^A-Za-z0-9()'\s]", " ", text)
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
 
 async def get_messages(chat_id, ids):
     await app.get_chat(chat_id)
@@ -153,13 +157,11 @@ async def start(client, message):
         if uid in DELIVERING:
             return await message.reply("⏳ Your previous files are still being sent. Please wait a moment.")
 
-        wait = await message.reply("⏳ Please wait...")
         try:
             msgs = await get_messages(chat_id, ids)
         except Exception:
             log.exception("Could not fetch files")
-            return await wait.edit("⚠️ Something went wrong. Please try again later.")
-        await wait.delete()
+            return await message.reply("⚠️ Something went wrong. Please try again later.")
 
         DELIVERING.add(uid)
         sent = 0
@@ -168,6 +170,9 @@ async def start(client, message):
                 if not m or m.empty:
                     continue
                 kw = dict(chat_id=uid, reply_markup=None)
+                if m.caption:
+                    text = clean(m.caption)
+                    kw.update(caption=f"<b>{text}</b>" if text else "", parse_mode=ParseMode.HTML)
                 try:
                     try:
                         await m.copy(**kw)
@@ -238,7 +243,7 @@ async def broadcast(client, message):
 
         def report(title):
             left = len(ids) - sum(count.values())
-            return (f"{title}\n━━━━━━━━━━━━━\n\n👥 Total: <code>{len(ids)}</code>\n"
+            return (f"{title}\n━━━━━━━━━━━━━\n👥 Total: <code>{len(ids)}</code>\n"
                     f"✅ Sent: <code>{count['ok']}</code>\n🚫 Blocked: <code>{count['blocked']}</code>\n"
                     f"👻 Deleted: <code>{count['deleted']}</code>\n❌ Failed: <code>{count['failed']}</code>\n"
                     f"⏳ Remaining: <code>{left}</code>")
@@ -282,7 +287,7 @@ async def make_link(message, chat_id, first, last):
     link = f"https://telegram.me/{state['username']}?start={encode(payload)}"
     short = await get_shortlink(link)
     await message.reply_text(
-        f"🔗 <b>Link Generated</b>\n━━━━━━━━━━━━━\n\n📎 <b>Link:</b> {link}\n\n⚡ <b>Short Link:</b> <code>{short}</code>",
+        f"🔗 <b>Link Generated</b>\n━━━━━━━━━━━━━\n📎 <b>Link:</b> {link}\n\n⚡ <b>Short Link:</b> <code>{short}</code>",
         quote=True, disable_web_page_preview=True)
 
 @app.on_message(admin_pm & filters.command("done"))
@@ -326,7 +331,7 @@ async def admin_text(client, message):
     link = link.replace("telegram.me/+", "telegram.me/%2B")
     short = await get_shortlink(link)
     await message.reply_text(
-        f"⚡ <b>Short Link Ready</b>\n━━━━━━━━━━━━━\n\n📎 <b>Original:</b> {text}\n\n🔗 <b>Short:</b> <code>{short}</code>",
+        f"⚡ <b>Short Link Ready</b>\n━━━━━━━━━━━━━\n📎 <b>Original:</b> {text}\n\n🔗 <b>Short:</b> <code>{short}</code>",
         quote=True, disable_web_page_preview=True)
 
 @app.on_message(admin_pm & filters.command("shortlink"))
@@ -336,12 +341,12 @@ async def set_shortlink(client, message):
     site, api = re.sub(r"^https?://", "", message.command[1]).rstrip("/"), message.command[2]
     await run(settings.update_one, {"_id": "shortener_config"},
               {"$set": {"shortener": site, "shortener_api": api}}, True)
-    await message.reply(f"✅ <b>Shortener Updated</b>\n━━━━━━━━━━━━━\n\n<b>🌍 Site:</b> <code>{site}</code>\n<b>🔑 API:</b> <code>{api}</code>")
+    await message.reply(f"✅ <b>Shortener Updated</b>\n━━━━━━━━━━━━━\n<b>🌍 Site:</b> <code>{site}</code>\n<b>🔑 API:</b> <code>{api}</code>")
 
 @app.on_message(admin_pm & filters.command("shortener"))
 async def show_shortener(client, message):
     row = await run(settings.find_one, {"_id": "shortener_config"}) or {}
-    await message.reply(f"🔗 <b>Shortener</b>\n━━━━━━━━━━━━━\n\n🌍 <b>Site</b>: <code>{row.get('shortener') or SHORTLINK_URL}</code>\n"
+    await message.reply(f"🔗 <b>Shortener</b>\n━━━━━━━━━━━━━\n🌍 <b>Site</b>: <code>{row.get('shortener') or SHORTLINK_URL}</code>\n"
                         f"🔑 <b>API:</b> <code>{row.get('shortener_api') or SHORTLINK_API}</code>")
 
 async def main():
